@@ -10,6 +10,8 @@ from typing import Any
 
 import httpx
 
+from practitioner_seo.models import PsiAuditMetric, PsiRequest, PsiResponse
+
 
 PSI_API = "https://www.googleapis.com/pagespeedonline/v5/runPagespeed"
 
@@ -27,15 +29,18 @@ async def get_pagespeed(
     Returns:
         Structured performance data with metrics, thresholds, and opportunities.
     """
-    params = {
-        "url": url,
-        "key": api_key,
-        "strategy": "mobile",
-        "category": "performance",
-    }
+    # Translate friendly names → wire names at the boundary.
+    # PsiRequest has extra='forbid': a typo here is a ValidationError,
+    # not a silent bad request to PSI.
+    request = PsiRequest(
+        url=url,
+        key=api_key,
+        strategy="mobile",
+        category="performance",
+    )
 
     async with httpx.AsyncClient(timeout=60.0) as client:
-        response = await client.get(PSI_API, params=params)
+        response = await client.get(PSI_API, params=request.to_wire())
 
         if response.status_code == 429:
             return {
@@ -49,24 +54,27 @@ async def get_pagespeed(
 
         response.raise_for_status()
 
-    data = response.json()
+    # Parse through the response model. extra='ignore' tolerates PSI adding
+    # new top-level fields. lighthouseResult.audits is modeled as dict[str, Any]
+    # (100+ variable audit keys — see guide/pydantic-boundary.md
+    # §"Variable-keyed dicts"). We use PsiAuditMetric for type-safe access
+    # to each individual audit entry.
+    data = PsiResponse.model_validate(response.json())
+    lighthouse = data.lighthouseResult
+    categories = lighthouse.categories
+    audits = lighthouse.audits
 
-    # Extract Lighthouse results
-    lighthouse = data.get("lighthouseResult", {})
-    categories = lighthouse.get("categories", {})
-    audits = lighthouse.get("audits", {})
+    # Performance score — typed access through PsiCategory
+    performance_score = round((categories.performance.score or 0) * 100)
 
-    # Performance score
-    perf = categories.get("performance", {})
-    performance_score = round((perf.get("score", 0) or 0) * 100)
-
-    # Core metrics
+    # Core metrics — validate each individual audit entry for typed access.
     def _metric(audit_id: str) -> dict[str, Any]:
-        audit = audits.get(audit_id, {})
+        raw = audits.get(audit_id, {})
+        audit = PsiAuditMetric.model_validate(raw)
         return {
-            "value": audit.get("displayValue", ""),
-            "score": audit.get("score"),
-            "numeric_value": audit.get("numericValue"),
+            "value": audit.displayValue,
+            "score": audit.score,
+            "numeric_value": audit.numericValue,
         }
 
     lcp = _metric("largest-contentful-paint")
@@ -75,25 +83,27 @@ async def get_pagespeed(
     fcp = _metric("first-contentful-paint")
     speed_index = _metric("speed-index")
 
-    # LCP element
-    lcp_element_audit = audits.get("largest-contentful-paint-element", {})
+    # LCP element — inner items shape varies per page; leave as dict.
+    lcp_element_raw = audits.get("largest-contentful-paint-element", {})
+    lcp_element_audit = PsiAuditMetric.model_validate(lcp_element_raw)
     lcp_element = ""
-    items = lcp_element_audit.get("details", {}).get("items", [])
+    items = lcp_element_audit.details.get("items", [])
     if items:
         node = items[0].get("node", {})
         lcp_element = node.get("snippet", node.get("nodeLabel", ""))
 
     # Top opportunities (sorted by estimated savings)
     opportunities = []
-    for audit_id, audit in audits.items():
-        details = audit.get("details", {})
+    for audit_id, audit_raw in audits.items():
+        audit = PsiAuditMetric.model_validate(audit_raw)
+        details = audit.details
         if details.get("type") == "opportunity":
             savings = details.get("overallSavingsMs", 0)
             if savings and savings > 0:
                 opportunities.append({
-                    "title": audit.get("title", audit_id),
+                    "title": audit.title or audit_id,
                     "savings_ms": round(savings),
-                    "description": audit.get("description", ""),
+                    "description": audit.description,
                 })
 
     opportunities.sort(key=lambda x: x["savings_ms"], reverse=True)

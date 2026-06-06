@@ -10,6 +10,8 @@ from typing import Any
 
 import httpx
 
+from practitioner_seo.models import SerpApiRequest, SerpApiResponse
+
 
 SERPAPI_BASE = "https://serpapi.com/search.json"
 
@@ -33,41 +35,48 @@ async def get_serp(
     Returns:
         Structured SERP data including organic results, AIO, PAA, and KP.
     """
-    params = {
-        "q": keyword,
-        "api_key": serpapi_key,
-        "engine": "google",
-        "gl": gl,
-        "hl": hl,
-        "num": 10,
-    }
+    # Translate friendly names → wire names at the boundary.
+    # SerpApiRequest has extra='forbid': a typo here is a ValidationError,
+    # not a silent bad request to SerpAPI.
+    request = SerpApiRequest(
+        q=keyword,
+        api_key=serpapi_key,
+        engine="google",
+        gl=gl,
+        hl=hl,
+        num=10,
+    )
 
     async with httpx.AsyncClient(timeout=30.0) as client:
-        response = await client.get(SERPAPI_BASE, params=params)
+        response = await client.get(SERPAPI_BASE, params=request.to_wire())
         response.raise_for_status()
 
-    data = response.json()
+    # Parse through the response model. extra='ignore' means new SerpAPI
+    # fields don't break us; accessing data.fieldName instead of data.get()
+    # means our own typos are AttributeErrors, not silent empty strings.
+    data = SerpApiResponse.model_validate(response.json())
 
-    # Organic results
+    # Organic results — typed access through SerpOrganicResult
     organic = []
-    for result in data.get("organic_results", [])[:10]:
+    for result in data.organic_results[:10]:
         organic.append({
-            "position": result.get("position"),
-            "title": result.get("title", ""),
-            "url": result.get("link", ""),
-            "snippet": result.get("snippet", ""),
-            "displayed_url": result.get("displayed_link", ""),
+            "position": result.position,
+            "title": result.title,
+            "url": result.link,
+            "snippet": result.snippet,
+            "displayed_url": result.displayed_link,
         })
 
     # AI Overview
-    ai_overview = {"present": False, "text": "", "cited_sources": []}
-    # SerpAPI returns AI overviews under various keys depending on the query
+    # NOTE: ai_overview and answer_box have variable inner shapes depending on
+    # query type. The model carries them as dict[str, Any] — this is intentional.
+    # See guide/pydantic-boundary.md §"Response shape varies by parameter".
+    ai_overview: dict[str, Any] = {"present": False, "text": "", "cited_sources": []}
     for key in ("ai_overview", "answer_box"):
-        if key in data:
-            block = data[key]
+        block = getattr(data, key)
+        if block is not None:
             ai_overview["present"] = True
             ai_overview["text"] = block.get("snippet", block.get("answer", ""))
-            # Extract cited sources if available
             sources = block.get("sources", block.get("cited_sources", []))
             if isinstance(sources, list):
                 for src in sources:
@@ -79,32 +88,29 @@ async def get_serp(
                         })
             break
 
-    # People Also Ask
+    # People Also Ask — typed access through SerpRelatedQuestion
     paa = []
-    for item in data.get("related_questions", []):
+    for item in data.related_questions:
         paa.append({
-            "question": item.get("question", ""),
-            "snippet": item.get("snippet", ""),
-            "source": item.get("link", ""),
+            "question": item.question,
+            "snippet": item.snippet,
+            "source": item.link,
         })
 
-    # Knowledge Panel
-    knowledge_panel = {"present": False}
-    if "knowledge_graph" in data:
-        kg = data["knowledge_graph"]
+    # Knowledge Panel — typed access through SerpKnowledgeGraph
+    knowledge_panel: dict[str, Any] = {"present": False}
+    if data.knowledge_graph is not None:
+        kg = data.knowledge_graph
         knowledge_panel = {
             "present": True,
-            "title": kg.get("title", ""),
-            "type": kg.get("type", ""),
-            "description": kg.get("description", ""),
-            "source": kg.get("source", {}).get("link", ""),
+            "title": kg.title,
+            "type": kg.entity_type,
+            "description": kg.description,
+            "source": kg.source.link,
         }
 
-    # Related searches
-    related_searches = [
-        item.get("query", "")
-        for item in data.get("related_searches", [])
-    ]
+    # Related searches — typed access through SerpRelatedSearch
+    related_searches = [item.query for item in data.related_searches]
 
     return {
         "keyword": keyword,
