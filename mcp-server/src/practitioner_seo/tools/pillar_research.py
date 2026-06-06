@@ -13,6 +13,8 @@ from typing import Any
 
 import httpx
 
+from practitioner_seo.models import SerpApiRequest, SerpApiResponse
+
 SERPAPI_BASE = "https://serpapi.com/search.json"
 
 
@@ -45,25 +47,25 @@ async def pillar_research(
     seed_data = await _search(keyword, serpapi_key, gl, hl)
 
     organic_results = []
-    for result in seed_data.get("organic_results", [])[:10]:
+    for result in seed_data.organic_results[:10]:
         organic_results.append({
-            "position": result.get("position"),
-            "title": result.get("title", ""),
-            "url": result.get("link", ""),
+            "position": result.position,
+            "title": result.title,
+            "url": result.link,
         })
 
-    # Extract PAA questions
-    for item in seed_data.get("related_questions", []):
-        q = item.get("question", "")
+    # Extract PAA questions — typed access via SerpRelatedQuestion
+    for item in seed_data.related_questions:
+        q = item.question
         if q:
             all_paa.append(q)
             # Count words from PAA as keyword signals
             for word_group in _extract_keyword_phrases(q, keyword):
                 all_keywords[word_group] += 1
 
-    # Extract related searches
-    for item in seed_data.get("related_searches", []):
-        q = item.get("query", "")
+    # Extract related searches — typed access via SerpRelatedSearch
+    for item in seed_data.related_searches:
+        q = item.query
         if q:
             all_related.append(q)
             all_keywords[q.lower()] += 1
@@ -76,15 +78,15 @@ async def pillar_research(
         try:
             exp_data = await _search(eq, serpapi_key, gl, hl)
 
-            for item in exp_data.get("related_questions", []):
-                q = item.get("question", "")
+            for item in exp_data.related_questions:
+                q = item.question
                 if q and q not in all_paa:
                     all_paa.append(q)
                     for word_group in _extract_keyword_phrases(q, keyword):
                         all_keywords[word_group] += 1
 
-            for item in exp_data.get("related_searches", []):
-                q = item.get("query", "")
+            for item in exp_data.related_searches:
+                q = item.query
                 if q and q not in all_related:
                     all_related.append(q)
                     all_keywords[q.lower()] += 1
@@ -98,8 +100,8 @@ async def pillar_research(
         for pq in paa_queries:
             try:
                 paa_data = await _search(pq, serpapi_key, gl, hl)
-                for item in paa_data.get("related_searches", []):
-                    q = item.get("query", "")
+                for item in paa_data.related_searches:
+                    q = item.query
                     if q:
                         all_keywords[q.lower()] += 1
                         if q not in all_related:
@@ -131,20 +133,21 @@ async def pillar_research(
     }
 
 
-async def _search(query: str, api_key: str, gl: str, hl: str) -> dict:
-    """Run a single SerpAPI search."""
-    params = {
-        "q": query,
-        "api_key": api_key,
-        "engine": "google",
-        "gl": gl,
-        "hl": hl,
-        "num": 10,
-    }
+async def _search(query: str, api_key: str, gl: str, hl: str) -> SerpApiResponse:
+    """Run a single SerpAPI search, returning a typed response."""
+    # Translate friendly names → wire names at the boundary.
+    request = SerpApiRequest(
+        q=query,
+        api_key=api_key,
+        engine="google",
+        gl=gl,
+        hl=hl,
+        num=10,
+    )
     async with httpx.AsyncClient(timeout=30.0) as client:
-        response = await client.get(SERPAPI_BASE, params=params)
+        response = await client.get(SERPAPI_BASE, params=request.to_wire())
         response.raise_for_status()
-    return response.json()
+    return SerpApiResponse.model_validate(response.json())
 
 
 def _extract_keyword_phrases(question: str, seed: str) -> list[str]:
