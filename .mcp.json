@@ -1,0 +1,49 @@
+{
+  "mcpServers": {
+    "google-ads": {
+      "type": "stdio",
+      "command": "/Users/jasonschmetzer/bin/mcp-with-env",
+      "args": [
+        "google-ads",
+        "/Users/jasonschmetzer/projects/google-ads-mcp/.venv/bin/python",
+        "/Users/jasonschmetzer/projects/google-ads-mcp/server.py"
+      ]
+    },
+    "jasonschmetzer-seo": {
+      "type": "stdio",
+      "command": "/Users/jasonschmetzer/bin/mcp-with-env",
+      "args": [
+        "jasonschmetzer-seo",
+        "/Users/jasonschmetzer/projects/seo-mcp/.venv/bin/python",
+        "/Users/jasonschmetzer/projects/seo-mcp/server.py"
+      ]
+    },
+    "pbm-seo": {
+      "type": "stdio",
+      "command": "/Users/jasonschmetzer/bin/mcp-with-env",
+      "args": [
+        "pbm-seo",
+        "/Users/jasonschmetzer/projects/pbm-seo/.venv/bin/python",
+        "/Users/jasonschmetzer/projects/pbm-seo/server.py"
+      ]
+    },
+    "shipsigma-hubspot": {
+      "type": "stdio",
+      "command": "/Users/jasonschmetzer/bin/mcp-with-env",
+      "args": [
+        "shipsigma-hubspot",
+        "/Users/jasonschmetzer/projects/hubspot-mcp/.venv/bin/python",
+        "/Users/jasonschmetzer/projects/hubspot-mcp/shipsigma_hubspot_mcp.py"
+      ]
+    },
+    "wordpress": {
+      "type": "stdio",
+      "command": "/Users/jasonschmetzer/bin/mcp-with-env",
+      "args": [
+        "wordpress",
+        "/opt/homebrew/bin/node",
+        "/Users/jasonschmetzer/projects/wordpress-mcp/dist/index.js"
+      ]
+    }
+  }
+}
